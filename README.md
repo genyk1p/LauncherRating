@@ -4,6 +4,8 @@ Rates a launch vehicle in the VAB: how many tonnes it puts on a 100 km circular 
 the `rocket` folder of the VAB crafts under a name that says so — `Launcher_92t`, then `Launcher_92t_v2`… (in a Russian game
 `Ракетоноситель_92т`).
 
+Forum topic: https://forum.kerbalspaceprogram.com/topic/232338-112x-launcher-rating-020-rate-a-launch-vehicle-in-the-vab-by-the-tonnes-it-lifts-to-orbit-save-it-as-a-ready-launcher/
+
 The vessel in the editor is taken **whole, as a launcher without payload**: stages are not sorted out, building a launcher
 and not a launcher with a payload on it is up to you. The window shows:
 
