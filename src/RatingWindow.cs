@@ -37,7 +37,7 @@ namespace LauncherRating
 
         TextMeshProUGUI caption, payload, refusal, liftoff, budget, steep, nameLine, status;
         RectTransform table, rowsBox;
-        HsButton saveButton;
+        HsButton saveButton, rootButton;
         readonly List<(HsRow row, TextMeshProUGUI stage, TextMeshProUGUI dv, TextMeshProUGUI twr)> rows =
             new List<(HsRow, TextMeshProUGUI, TextMeshProUGUI, TextMeshProUGUI)>();
 
@@ -86,6 +86,12 @@ namespace LauncherRating
             nextAt = 0;
         }
 
+        /// <summary>The stock has been asked for a new count (<see cref="Stages.Read"/>): what it has now is of the vessel before.</summary>
+        internal static void CountAgain()
+        {
+            if (instance != null) instance.Stale();
+        }
+
         void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type) => Stale();
         void OnPartChange(Part p) => Stale();
         void OnEngineChange(ModuleEngines e) => Stale();
@@ -130,7 +136,8 @@ namespace LauncherRating
 
         void AddButton()
         {
-            if (button != null || ApplicationLauncher.Instance == null) return;
+            // the game shows a button of the VAB in the SPH too; launchers are built and kept in the VAB only
+            if (button != null || ApplicationLauncher.Instance == null || EditorDriver.editorFacility != EditorFacility.VAB) return;
             if (icon == null) icon = MakeIcon();
             button = ApplicationLauncher.Instance.AddModApplication(() => Show(true), () => Show(false), null, null, null, null,
                 ApplicationLauncher.AppScenes.VAB, icon);
@@ -144,8 +151,15 @@ namespace LauncherRating
             button = null;
         }
 
+        /// <summary>The root the stages were numbered from (<see cref="RootTop.NumberStages"/>).</summary>
+        Part numberedRoot;
+
         void OnShipModified(ShipConstruct ship)
         {
+            // the stock Root tool turns the tree and leaves the numbers of the separation stages as they were
+            Part root = EditorLogic.RootPart;
+            if (root != numberedRoot && numberedRoot != null && ship != null && ship.Contains(numberedRoot)) RootTop.NumberStages();
+            numberedRoot = root;
             Stale();
             Api.ForgetCheckErrors();
             HsUi.Set(status, "");   // a saved note belongs to the vessel as it was
@@ -175,11 +189,12 @@ namespace LauncherRating
                 button?.SetFalse(false);
                 HsPrefs.SetValue(WindowId, "open", "0");
             };
-            // The first time: right of the middle, clear of the staging list and the parts list.
+            // The first time: right of the middle, clear of the staging list and the parts list, left of the place of Clip Check
+            // (420 wide, 70 from the right edge).
             if (!HsPrefs.Get(WindowId).HasValue)
             {
                 float scale = Mathf.Max(0.1f, HsCanvas.Get().Scale);
-                window.PlaceAt(new Vector2(Screen.width / scale - HsStyle.WindowWidth - 300, -90));
+                window.PlaceAt(new Vector2(Screen.width / scale - HsStyle.WindowWidth - 494, -90));
             }
             try
             {
@@ -201,6 +216,8 @@ namespace LauncherRating
             caption = HsUi.Text(b, L("Caption", Km(Settings().OrbitAltitude)), HsStyle.SizeLabel, HsStyle.Lichen);
             payload = HsUi.Text(b, "", HsStyle.SizeMain, HsStyle.Wheat, true);
             refusal = HsUi.Text(b, "", HsStyle.SizeTable, HsStyle.Ember);
+            rootButton = HsButton.Create(b, L("RootUp"), RootUp, true);
+            HsUi.Show(rootButton, false);
             HsUi.Gap(b, HsStyle.Step * 2);
 
             table = (RectTransform)HsUi.Vertical(b, "table", 0).transform;
@@ -234,6 +251,14 @@ namespace LauncherRating
 
         void Update()
         {
+            // the building may change without a change of the scene (EditorDriver.SwitchEditor)
+            bool vab = EditorDriver.editorFacility == EditorFacility.VAB;
+            if (!vab && button != null)
+            {
+                RemoveButton(GameScenes.EDITOR);
+                if (window != null) window.Visible = false;   // the player's «open» stays for the VAB
+            }
+            else if (vab && button == null && ApplicationLauncher.Ready) AddButton();
             if (window == null || !window.Visible) return;
             float now = Time.unscaledTime;
             if (now < nextAt || now < failUntil) return;
@@ -279,13 +304,21 @@ namespace LauncherRating
                 ShowOnly(L("Counting"));
                 return;
             }
+            var f = PayloadCheck.Find(ship);
+            if (f == null && RootTop.Low(ship))
+            {
+                ShowOnly(L("RootLow"));
+                HsUi.Show(rootButton, true);
+                window.FitHeight();
+                return;
+            }
+            HsUi.Show(rootButton, false);
             var r = Ascent.Rate(burns, Stages.World(home), settings);
             if (skipped > 0 && skippedLogged != ship.shipName + skipped)
             {
                 skippedLogged = ship.shipName + skipped;
                 Log.Warning($"«{ship.shipName}»: {skipped} burn(s) with engines left out — the stock simulation gave them no thrust or Isp");
             }
-            var f = PayloadCheck.Find(ship);
             bool comma = Ru;
 
             // Everything counted first, painted after.
@@ -370,6 +403,7 @@ namespace LauncherRating
                 HsUi.Show(steep, false);
                 HsUi.Show(nameLine, false);
                 HsUi.Show(saveButton, false);
+                HsUi.Show(rootButton, false);
                 window.FitHeight();
             }
             catch (Exception e)
@@ -404,6 +438,24 @@ namespace LauncherRating
                 HsUi.Set(rows[i].dv, NumberFormat.Whole(s.DeltaV, comma));
                 HsUi.Set(rows[i].twr, NumberFormat.Number(s.Twr, 2, comma), s.Twr < settings.SteepTwr && i > 0 ? HsStyle.Ember : HsStyle.Birch);
             }
+        }
+
+        /// <summary>«Root to the top»: the stock Root tool's own move, undone by Ctrl+Z; then the usual count.</summary>
+        void RootUp()
+        {
+            RootTop.Result r;
+            try
+            {
+                r = RootTop.Ensure(EditorLogic.fetch);
+            }
+            catch (Exception e)
+            {
+                Log.Error($"root not moved to the top: {e}");
+                r = new RootTop.Result { Why = RootTop.Problem.Error };
+            }
+            Stale();
+            if (r.Moved != null && r.Why == RootTop.Problem.None) HsUi.Set(status, L("RootMovedUndo", Title(r.Moved)), HsStyle.Leaf);
+            else HsUi.Set(status, RootNote(r), HsStyle.Ember);
         }
 
         static string Km(double meters) => NumberFormat.Whole(meters / 1000, Ru);

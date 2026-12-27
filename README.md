@@ -23,6 +23,9 @@ line `Lifts 92 t to a 100 km circular orbit (rated: year 13, day 248)` (the game
 text is kept. The version counts only names of the game's language: a launcher saved in Russian is not renamed. The folder
 you save to with the stock button stays as it was.
 
+A rocket whose root part is under a decoupler with an engine above it is not rated as it is (the stock calculation takes the upper stage for a dropped
+one): the window says so, and its button **Root to the top** moves the root (since 0.2.2; Ctrl+Z takes it back).
+
 Before saving, the root goes to the top part of the launcher's stack (since 0.1.1): the stock **Merge** picks a craft up by
 its root and attaches it by that part's free node, so a launcher rooted at a tank in its middle (both its nodes taken)
 attaches nowhere. The move is the stock Root tool's own; the note under the button says it was made (undo takes it back),
@@ -127,5 +130,5 @@ GPL v3 (the window kit comes from Homestead, same author, GPL v3). Author: Geny.
 
 ## AI disclosure
 
-Written together with Claude Code (Anthropic), model Claude Opus 5.5: the AI wrote the code, the author set the idea and
+Written together with Claude Code (Anthropic), models Claude Opus 5.5 and 5.6: the AI wrote the code, the author set the idea and
 tested in game.

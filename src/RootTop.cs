@@ -40,6 +40,30 @@ namespace LauncherRating
             public Problem Why;
         }
 
+        /// <summary>
+        /// Does the root stand under a decoupler with an engine above it (engines of <paramref name="apart"/>, a payload, do not count)? The
+        /// stock Δv calculation takes the parts BELOW a decoupler in the tree for the dropped ones: with the root at the bottom that is the upper
+        /// stage, whose engine then never burns, and the rating is of a rocket without it (testing-batch8-tz.md 8.1).
+        /// </summary>
+        public static bool Low(ShipConstruct ship, ICollection<Part> apart = null)
+        {
+            Part root = ship?.parts != null && ship.parts.Count > 0 ? ship.parts[0].localRoot : null;
+            if (root == null) return false;
+            Part top = StackTop.Find(root, p => Above(p, ship));
+            for (Part p = top; p != null && p != root; p = p.parent)
+                if (p.FindModuleImplementing<ModuleDecouplerBase>() != null && EngineIn(p, apart)) return true;
+            return false;
+        }
+
+        static bool EngineIn(Part p, ICollection<Part> apart)
+        {
+            if (apart != null && apart.Contains(p)) return false;
+            if (p.FindModuleImplementing<ModuleEngines>() != null) return true;
+            foreach (Part c in p.children)
+                if (EngineIn(c, apart)) return true;
+            return false;
+        }
+
         public static Result Ensure(EditorLogic editor)
         {
             var r = new Result();
@@ -96,6 +120,7 @@ namespace LauncherRating
                 return r;
             }
             if (now != root) r.Moved = now;
+            NumberStages();
             if (now == top) r.Why = Problem.None;
             else if (r.Why == Problem.None) r.Why = Problem.Error;   // turned, but not to the top (should not happen)
             try
@@ -116,6 +141,22 @@ namespace LauncherRating
             }
             if (r.Moved != null) Log.Info($"launcher root moved from {root.name} to {r.Moved.name} (the top of its stack: {top.name})");
             return r;
+        }
+
+        /// <summary>
+        /// A part's number of the stage that drops it (Part.separationIndex) is counted from the root, and the game counts it anew when the stages
+        /// change, not when the root does: the stock Δv calculation went on dropping the upper stage till the craft was opened again.
+        /// </summary>
+        public static void NumberStages()
+        {
+            try
+            {
+                KSP.UI.Screens.StageManager.SetSeparationIndices();   // tells the Δv calculation too
+            }
+            catch (Exception e)
+            {
+                Log.Error($"the stages were not numbered from the new root (open the craft again): {e}");
+            }
         }
 
         /// <summary>Makes the editor's root field and the first part of its list the top of the vessel's tree; returns that

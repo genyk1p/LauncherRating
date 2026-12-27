@@ -1,6 +1,8 @@
 // Copied from FlightSheet 0.4.3 (KSPMods/FlightSheet/src/UI; there from Homestead 0.8.41, same author, GPL v3): the window kit of the
 // Homestead windows, so this mod looks like them and does not need Homestead. A fix to the kit belongs in all copies
-// (Homestead, NearbyTransfer, FlightSheet, ScanChecklist, LauncherRating).
+// (Homestead, NearbyTransfer, FlightSheet, ScanChecklist, LauncherRating, RelayFormation, ClipCheck).
+using System.Collections.Generic;
+using System.Linq;
 using KSP.UI;
 using TMPro;
 using UnityEngine;
@@ -18,9 +20,15 @@ namespace LauncherRating.UI
     {
         static HsCanvas instance;
 
+        /// <summary>The place of the canvas among the game's: over its applications and part windows, under its dialogs and tooltips
+        /// (layers of their own). Kerbalism's canvas has the same two values, and so has every mod with this window kit.</summary>
+        const string Layer = "ScreenMessages";
+        const float Plane = 475f;
+
         public RectTransform Root { get; private set; }
         public Canvas Canvas { get; private set; }
         CanvasScaler scaler;
+        GraphicRaycaster raycaster;
 
         /// <summary>The canvas; created on first use. Null before the game's UI exists (main menu loading).</summary>
         public static HsCanvas Get()
@@ -42,13 +50,13 @@ namespace LauncherRating.UI
             Canvas.renderMode = RenderMode.ScreenSpaceCamera;
             Canvas.pixelPerfect = false;
             Canvas.worldCamera = UIMasterController.Instance.uiCamera;
-            Canvas.sortingLayerName = "ScreenMessages";
+            Canvas.sortingLayerName = Layer;
             Canvas.additionalShaderChannels = AdditionalCanvasShaderChannels.TexCoord1 | AdditionalCanvasShaderChannels.Normal
                                               | AdditionalCanvasShaderChannels.Tangent;
-            Canvas.planeDistance = 475f;
+            Canvas.planeDistance = Plane;
             scaler = go.AddComponent<CanvasScaler>();
             scaler.scaleFactor = GameSettings.UI_SCALE;
-            go.AddComponent<GraphicRaycaster>();
+            raycaster = go.AddComponent<GraphicRaycaster>();
             var group = go.AddComponent<CanvasGroup>();
             group.alpha = 1;
             group.blocksRaycasts = true;
@@ -57,6 +65,9 @@ namespace LauncherRating.UI
             go.SetLayerRecursive(5, 0);
             Canvas.ForceUpdateCanvases();
             GameEvents.onUIScaleChange.Add(OnScaleChange);
+            GameEvents.onHideUI.Add(OnHideUI);
+            GameEvents.onShowUI.Add(OnShowUI);
+            GameEvents.onGameSceneLoadRequested.Add(OnSceneChange);
 
             HsTooltip.Create(UIMasterController.Instance.tooltipCanvas.transform);
         }
@@ -64,12 +75,59 @@ namespace LauncherRating.UI
         void OnDestroy()
         {
             GameEvents.onUIScaleChange.Remove(OnScaleChange);
+            GameEvents.onHideUI.Remove(OnHideUI);
+            GameEvents.onShowUI.Remove(OnShowUI);
+            GameEvents.onGameSceneLoadRequested.Remove(OnSceneChange);
             if (instance == this) instance = null;
         }
 
         void OnScaleChange()
         {
-            if (scaler != null) scaler.scaleFactor = GameSettings.UI_SCALE;
+            // the game says so at every «Apply» of its settings, the scale the same or not
+            if (scaler == null || Mathf.Approximately(scaler.scaleFactor, GameSettings.UI_SCALE)) return;
+            scaler.scaleFactor = GameSettings.UI_SCALE;
+            // places are kept in units of the canvas: with a bigger scale an open window went past the edge
+            foreach (var r in Root.GetComponentsInChildren<HsRefit>()) r.Window?.Rescaled();
+        }
+
+        /// <summary>F2: the game switches off its UI camera and its own canvases, not ours, and a window not drawn still took the
+        /// clicks and the wheel. Nothing of ours is held while it is hidden: no lock of the controls, no hint, no field being typed into.</summary>
+        void OnHideUI()
+        {
+            Switch(false);
+            foreach (var l in Root.GetComponentsInChildren<HsWindowLock>()) l.Unlock();
+            HsTooltip.Instance?.Hide();
+            var events = EventSystem.current;
+            var chosen = events != null ? events.currentSelectedGameObject : null;
+            if (chosen != null && chosen.transform.IsChildOf(Root)) events.SetSelectedGameObject(null);
+        }
+
+        void OnShowUI() => Switch(true);
+
+        /// <summary>A change of scene shows the game's interface again without onShowUI (UIMasterController.OnSceneChange).</summary>
+        void OnSceneChange(GameScenes scene) => Switch(true);
+
+        void Switch(bool on)
+        {
+            if (Canvas != null) Canvas.enabled = on;
+            if (raycaster != null) raycaster.enabled = on;
+        }
+
+        /// <summary>Over the windows of the other mods with this kit: a window was shown or pressed. Without an order of their own the canvases are
+        /// drawn one way and take the clicks another. They are found by their layer and plane, not by type: each mod has a
+        /// copy of the kit. The top one gets 0, the order all had before, the rest go below it: the game's messages keep their place.</summary>
+        public void Raise()
+        {
+            var all = new List<Canvas>();
+            foreach (Transform t in UIMasterController.Instance.transform)
+            {
+                var c = t.GetComponent<Canvas>();
+                if (c != null && c != UIMasterController.Instance.screenMessageCanvas && c.sortingLayerName == Layer && Mathf.Approximately(c.planeDistance, Plane)) all.Add(c);
+            }
+            if (all.All(c => c == Canvas || c.sortingOrder < Canvas.sortingOrder)) return;
+            all = all.Where(c => c != Canvas).OrderBy(c => c.sortingOrder).ToList();
+            for (int i = 0; i < all.Count; i++) all[i].sortingOrder = i - all.Count;
+            Canvas.sortingOrder = 0;
         }
     }
 
@@ -146,13 +204,14 @@ namespace LauncherRating.UI
             if (visible) Follow();
         }
 
+        /// <summary>Over the pointer; no room there — under it; none there either (a long hint, a big scale) — as high as it fits: a text is never cut by the edge of the screen.</summary>
         void Follow()
         {
-            RectTransformUtility.ScreenPointToWorldPointInRectangle(top, Input.mousePosition, UIMasterController.Instance.uiCamera,
-                out Vector3 p);
-            p.x -= top.rect.width * top.lossyScale.x / 2;
-            p.y += 15 * top.lossyScale.y;
-            top.position = p;
+            var screen = ((RectTransform)top.parent).rect;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)top.parent, Input.mousePosition, UIMasterController.Instance.uiCamera, out Vector2 at);
+            float w = top.rect.width, h = top.rect.height, x = Mathf.Max(screen.xMin, Mathf.Min(at.x - w / 2, screen.xMax - w)), y = at.y + 15;
+            if (y + h > screen.yMax) y = at.y - 25 - h >= screen.yMin ? at.y - 25 - h : screen.yMax - h;
+            top.localPosition = new Vector3(x, y, 0);
         }
     }
 

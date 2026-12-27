@@ -65,6 +65,7 @@ namespace LauncherRating
                         if (!ship.parts.Contains(p)) return Refuse(L("ApiNotOnShip", Title(p)));
                         if (!cut.Contains(p)) cut.Add(p);
                     }
+                if (RootTop.Low(ship, cut)) return Refuse(L("ApiRootLow"));
                 double mass = 0;
                 foreach (var p in cut) mass += p.mass + p.GetResourceMass();
                 // the payload's own burns (a probe or a tug with its engine above the containers): not the launcher's — out, before

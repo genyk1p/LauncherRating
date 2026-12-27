@@ -1,6 +1,6 @@
 // Copied from FlightSheet 0.4.3 (KSPMods/FlightSheet/src/UI; there from Homestead 0.8.41, same author, GPL v3): the window kit of the
 // Homestead windows, so this mod looks like them and does not need Homestead. A fix to the kit belongs in all copies
-// (Homestead, NearbyTransfer, FlightSheet, ScanChecklist, LauncherRating).
+// (Homestead, NearbyTransfer, FlightSheet, ScanChecklist, LauncherRating, RelayFormation, ClipCheck).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -26,7 +26,7 @@ namespace LauncherRating.UI
         /// <summary>The scrolled body: tabs put their content here.</summary>
         public readonly RectTransform Body;
         public Action Closed;
-        /// <summary>Only in this copy: called after the player dragged the window (its place is kept from then on).</summary>
+        /// <summary>Not in every copy: the player starts to drag the window. For a mod that moves its window itself (ScanChecklist): from then on the place is the player's.</summary>
         public Action MovedByPlayer;
 
         readonly RectTransform tabsRow;
@@ -65,6 +65,7 @@ namespace LauncherRating.UI
             Root.gameObject.AddComponent<HsWindowLock>();
             refit = Root.gameObject.AddComponent<HsRefit>();
             refit.Window = this;
+            Root.gameObject.AddComponent<HsFront>().Window = this;
 
             // Title bar
             var bar = HsUi.Horizontal(Root, "title", HsStyle.Step * 2, new RectOffset(HsStyle.Pad, HsStyle.Step * 2, 0, 0));
@@ -165,6 +166,7 @@ namespace LauncherRating.UI
                 Root.gameObject.SetActive(value);
                 if (value)
                 {
+                    Raise();
                     Clamp();
                     FitHeight();
                 }
@@ -175,6 +177,9 @@ namespace LauncherRating.UI
                 }
             }
         }
+
+        /// <summary>Over the windows of the other mods with this kit: just opened or pressed (HsFront).</summary>
+        public void Raise() => HsCanvas.Get()?.Raise();
 
         public void Close()
         {
@@ -257,7 +262,6 @@ namespace LauncherRating.UI
         {
             Clamp();
             SavePrefs();
-            MovedByPlayer?.Invoke();
         }
 
         /// <summary>Only in this copy: put the window at a place of the mod's choice (under Kerbal Engineer's window), kept on
@@ -281,6 +285,24 @@ namespace LauncherRating.UI
             Root.anchoredPosition = p;
         }
 
+        /// <summary>The scale of the interface changed while the window is shown (HsCanvas): its height anew, then all of it on the screen.</summary>
+        internal void Rescaled()
+        {
+            refit.Whole = HsRefit.Again;
+            FitHeight();
+        }
+
+        /// <summary>The whole window on the screen, not only its title bar; one bigger than the screen — by its upper left corner.</summary>
+        internal void KeepWhole()
+        {
+            if (Root == null) return;
+            float scale = Mathf.Max(0.1f, HsCanvas.Get()?.Scale ?? 1);
+            var p = Root.anchoredPosition;
+            p.x = Mathf.Max(0, Mathf.Min(p.x, Screen.width / scale - Root.rect.width));
+            p.y = Mathf.Min(0, Mathf.Max(p.y, Root.rect.height - Screen.height / scale));
+            Root.anchoredPosition = p;
+        }
+
         void SavePrefs() => HsPrefs.Set(Id, Root.anchoredPosition.x, Root.anchoredPosition.y, Math.Max(0, tab));
     }
 
@@ -290,12 +312,36 @@ namespace LauncherRating.UI
         public const int Again = 3;
         public HsWindow Window;
         public int Frames;
+        /// <summary>Frames until the window is put on the screen whole (<see cref="HsWindow.Rescaled"/>): its new height is laid out by then.</summary>
+        public int Whole;
 
         void LateUpdate()
         {
-            if (Frames <= 0) return;
-            Frames--;
-            Window?.FitNow();
+            if (Frames > 0)
+            {
+                Frames--;
+                Window?.FitNow();
+            }
+            if (Whole > 0 && --Whole == 0) Window?.KeepWhole();
+        }
+    }
+
+    /// <summary>A press of any mouse button on the window brings it to the front. Looked for in Update, not by IPointerDownHandler: with
+    /// that handler on the window Unity counts the press as the window's own, and the click never comes to the buttons in it.</summary>
+    public class HsFront : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+    {
+        public HsWindow Window;
+        bool over;
+
+        public void OnPointerEnter(PointerEventData e) => over = true;
+
+        public void OnPointerExit(PointerEventData e) => over = false;
+
+        void OnDisable() => over = false;
+
+        void Update()
+        {
+            if (over && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2))) Window?.Raise();
         }
     }
 
@@ -304,7 +350,7 @@ namespace LauncherRating.UI
     {
         public HsWindow Window;
 
-        public void OnBeginDrag(PointerEventData e) { }
+        public void OnBeginDrag(PointerEventData e) => Window.MovedByPlayer?.Invoke();
 
         public void OnDrag(PointerEventData e)
         {
@@ -446,7 +492,7 @@ namespace LauncherRating.UI
 
         void OnDestroy() => Unlock();
 
-        void Unlock()
+        internal void Unlock()
         {
             if (!locked) return;
             InputLockManager.RemoveControlLock(id);

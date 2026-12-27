@@ -20,6 +20,11 @@ namespace LauncherRating
             skipped = 0;
             var dv = ship?.vesselDeltaV;
             if (dv == null || !fresh || dv.SimulationRunning) return null;
+            if (Refuel(dv))
+            {
+                RatingWindow.CountAgain();   // counted with the fuel the engine had when it was put on
+                return null;
+            }
             var burns = new List<Burn>();
             if (!dv.IsReady || dv.OperatingStageInfo == null) return burns;
             foreach (var st in dv.OperatingStageInfo.Where(s => s != null).OrderByDescending(s => s.stage))
@@ -35,6 +40,36 @@ namespace LauncherRating
                     skipped++;
             }
             return burns;
+        }
+
+        const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+        static readonly System.Reflection.FieldInfo StageSet = typeof(VesselDeltaV).GetField("engineStageSet", Any);
+        static readonly System.Reflection.FieldInfo[] EngineLists =
+            new[] { "engineInfo_InstanceOne", "engineInfo_InstanceTwo" }.Select(n => typeof(DeltaVEngineStageSet).GetField(n, Any)).ToArray();
+
+        /// <summary>
+        /// The stock calculation reads an engine's propellants once, when the engine is put on: after its fuel is changed in the hangar
+        /// (Interstellar's choice of fuel, a B9 variant) it looks for the old one in the tanks, finds none and leaves the engine out without a word,
+        /// till the craft is opened anew. Here the list is made as the engine is now, and a new count asked for. True — one was changed.
+        /// </summary>
+        static bool Refuel(VesselDeltaV dv)
+        {
+            bool changed = false;
+            // the calculation keeps two lists and counts on them in turn: the other one is put right too, or its count would be wrong again
+            object set = StageSet?.GetValue(dv);
+            var lists = EngineLists.Select(f => set == null ? null : f?.GetValue(set) as List<DeltaVEngineInfo>).Concat(new[] { dv.OperatingEngineInfo }).Where(l => l != null).Distinct();
+            foreach (var e in lists.SelectMany(l => l).Distinct().ToList())
+            {
+                if (e?.engine?.propellants == null || e.propellantInfo == null) continue;
+                var now = e.engine.propellants.Where(p => p.name != "IntakeAir").ToList();
+                if (now.Select(p => p.name).SequenceEqual(e.propellantInfo.Select(i => i?.propellant?.name))) continue;
+                e.propellantInfo.Clear();
+                e.propellantInfo.AddRange(now.Select(p => new DeltaVPropellantInfo(p)));
+                e.requiresAir = now.Count < e.engine.propellants.Count;
+                changed = true;
+            }
+            if (changed) dv.SetCalcsDirty(true);
+            return changed;
         }
 
         /// <summary>False — a burn with engines and fuel the simulation gave no usable numbers for (no thrust or Isp, not a

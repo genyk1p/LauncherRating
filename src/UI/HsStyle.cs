@@ -1,6 +1,6 @@
 // Copied from FlightSheet 0.4.3 (KSPMods/FlightSheet/src/UI; there from Homestead 0.8.41, same author, GPL v3): the window kit of the
 // Homestead windows, so this mod looks like them and does not need Homestead. A fix to the kit belongs in all copies
-// (Homestead, NearbyTransfer, FlightSheet, ScanChecklist, LauncherRating).
+// (Homestead, NearbyTransfer, FlightSheet, ScanChecklist, LauncherRating, RelayFormation, ClipCheck).
 using KSP.UI;
 using TMPro;
 using UnityEngine;
